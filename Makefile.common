@@ -129,7 +129,7 @@ endif
 
 ifneq ($(findstring Darwin,$(OS)),)
    OSX := 1
-   LIBS += -framework AppKit
+   LIBS += -framework AppKit -framework QuartzCore
    ARCHFLAGS=
    MINVERFLAGS=
    ifeq ($(shell uname -p),arm)
