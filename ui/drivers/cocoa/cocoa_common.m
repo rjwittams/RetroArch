@@ -132,9 +132,6 @@ static void rarch_draw_observer(CFRunLoopObserverRef observer,
 
    if (ret == -1)
    {
-#ifdef HAVE_QT
-      application->quit();
-#endif
       main_exit(NULL);
       exit(0);
       return;

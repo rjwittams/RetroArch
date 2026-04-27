@@ -74,6 +74,11 @@
 #include "../../steam/steam.h"
 #endif
 
+#ifdef HAVE_SDL2
+#define SDL_MAIN_HANDLED
+#include "SDL.h"
+#endif
+
 typedef struct ui_application_cocoa
 {
    void *empty;
@@ -679,31 +684,9 @@ static ui_application_t ui_application_cocoa = {
 
 #define NS_WINDOW_COLLECTION_BEHAVIOR_FULLSCREEN_PRIMARY (1 << 7)
 
-- (void)applicationDidFinishLaunching:(NSNotification *)aNotification
+- (void)runRetroArch
 {
-   int i;
-   apple_platform   = self;
-   [self.window setAcceptsMouseMovedEvents: YES];
-
-#if MAC_OS_X_VERSION_10_7
-   self.window.collectionBehavior = NS_WINDOW_COLLECTION_BEHAVIOR_FULLSCREEN_PRIMARY;
-#endif
-
-#ifdef HAVE_COCOA_METAL
-   _listener = [WindowListener new];
-   _listener.window = self.window;
-
-   [self.window setNextResponder:_listener];
-   self.window.delegate = _listener;
-#else
-   [(NSView*)[CocoaView get] setFrame: [(NSView*)[self.window contentView] bounds]];
-#endif
-   [[self.window contentView] setAutoresizesSubviews:YES];
-
-#ifndef HAVE_COCOA_METAL
-   [[self.window contentView] addSubview:[CocoaView get]];
-   [self.window makeFirstResponder:[CocoaView get]];
-#endif
+   unsigned i;
 
    for (i = 0; i < waiting_argc; i++)
    {
@@ -736,6 +719,38 @@ static ui_application_t ui_application_cocoa = {
 #else
    rarch_start_draw_observer();
 #endif
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)aNotification
+{
+   apple_platform   = self;
+
+   if (self.window)
+   {
+      [self.window setAcceptsMouseMovedEvents: YES];
+
+#if MAC_OS_X_VERSION_10_7
+      self.window.collectionBehavior = NS_WINDOW_COLLECTION_BEHAVIOR_FULLSCREEN_PRIMARY;
+#endif
+
+#ifdef HAVE_COCOA_METAL
+      _listener = [WindowListener new];
+      _listener.window = self.window;
+
+      [self.window setNextResponder:_listener];
+      self.window.delegate = _listener;
+#else
+      [(NSView*)[CocoaView get] setFrame: [(NSView*)[self.window contentView] bounds]];
+#endif
+      [[self.window contentView] setAutoresizesSubviews:YES];
+
+#ifndef HAVE_COCOA_METAL
+      [[self.window contentView] addSubview:[CocoaView get]];
+      [self.window makeFirstResponder:[CocoaView get]];
+#endif
+   }
+
+   [self runRetroArch];
 }
 
 #pragma mark - ApplePlatform
@@ -1504,10 +1519,47 @@ static NSWindow *cocoa_create_main_window(void)
    return window;
 }
 
+static bool cocoa_should_create_bootstrap_window(void)
+{
+#ifndef HAVE_SDL2
+   return true;
+#else
+   const char *value = getenv("RETROARCH_COCOA_BOOTSTRAP_WINDOW");
+
+   if (!value || !*value)
+      return true;
+
+   return !(
+         string_is_equal(value, "0") ||
+         string_is_equal_case_insensitive(value, "false") ||
+         string_is_equal_case_insensitive(value, "no") ||
+         string_is_equal_case_insensitive(value, "off"));
+#endif
+}
+
+#ifdef HAVE_SDL2
+static bool cocoa_init_sdl_video(void)
+{
+   uint32_t sdl_subsystem_flags = SDL_WasInit(0);
+
+   if (sdl_subsystem_flags == 0)
+      return SDL_Init(SDL_INIT_VIDEO) == 0;
+   if ((sdl_subsystem_flags & SDL_INIT_VIDEO) == 0)
+      return SDL_InitSubSystem(SDL_INIT_VIDEO) == 0;
+
+   return true;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
    RetroArch_OSX *delegate;
-   NSWindow *window;
+   NSWindow *window                 = NULL;
+   bool create_bootstrap_window     = cocoa_should_create_bootstrap_window();
+
+#ifdef HAVE_SDL2
+   SDL_SetMainReady();
+#endif
 
 #ifndef NDEBUG
    task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
@@ -1527,6 +1579,15 @@ int main(int argc, char *argv[])
    @autoreleasepool {
 #else
    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+#endif
+#ifdef HAVE_SDL2
+      if (!create_bootstrap_window)
+      {
+         /* Let SDL register its Cocoa application/event handling before
+          * RetroArch creates NSApplication. This is needed for SDL keyboard
+          * input when the SDL window owns video on macOS. */
+         create_bootstrap_window = !cocoa_init_sdl_video();
+      }
 #endif
       [NSApplication sharedApplication];
 #ifdef MAC_OS_X_VERSION_10_6
@@ -1553,13 +1614,17 @@ int main(int argc, char *argv[])
 #endif
 
       delegate = [[RetroArch_OSX alloc] init];
-      window = cocoa_create_main_window();
-      [delegate setWindow:window];
+      if (create_bootstrap_window)
+      {
+         window = cocoa_create_main_window();
+         [delegate setWindow:window];
+      }
       [NSApp setDelegate:delegate];
 
       cocoa_create_menu_bar(delegate);
 
-      [window makeKeyAndOrderFront:nil];
+      if (create_bootstrap_window)
+         [window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
       [NSApp run];
 #ifdef HAVE_COCOA_METAL
