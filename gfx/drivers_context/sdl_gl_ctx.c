@@ -22,6 +22,8 @@
 #include <X11/Xlib.h>
 #endif
 
+#include <string/stdstring.h>
+
 #include "../../configuration.h"
 #include "../../gfx/video_defines.h"
 #include "../../gfx/video_driver.h"
@@ -51,6 +53,7 @@ typedef struct gfx_ctx_sdl_data
    int  new_width;
    int  new_height;
 
+   uint32_t flags;
    bool full;
    bool resized;
    bool subsystem_inited;
@@ -103,7 +106,6 @@ static void *sdl_ctx_init(void *video_driver)
    gfx_ctx_sdl_data_t *sdl      = (gfx_ctx_sdl_data_t*)
       calloc(1, sizeof(gfx_ctx_sdl_data_t));
    uint32_t sdl_subsystem_flags = SDL_WasInit(0);
-
    if (!sdl)
       return NULL;
 
@@ -153,6 +155,7 @@ static bool sdl_ctx_bind_api(void *data,
 {
 #ifdef HAVE_SDL2
    unsigned profile;
+   bool core_profile = false;
 
    if (api != GFX_CTX_OPENGL_API && api != GFX_CTX_OPENGL_ES_API)
       return false;
@@ -161,8 +164,15 @@ static bool sdl_ctx_bind_api(void *data,
 
    if (api == GFX_CTX_OPENGL_ES_API)
       profile = SDL_GL_CONTEXT_PROFILE_ES;
+   else if (string_is_equal(video_driver_get_ident(), "glcore"))
+   {
+      profile      = SDL_GL_CONTEXT_PROFILE_CORE;
+      core_profile = true;
+   }
 
    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile);
+   SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS,
+         core_profile ? SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG : 0);
 
    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
@@ -311,8 +321,10 @@ static void sdl_ctx_update_title(void *data)
    if (title[0])
    {
 #ifdef HAVE_SDL2
-      SDL_SetWindowTitle((SDL_Window*)
-            video_driver_display_userdata_get(), title);
+      gfx_ctx_sdl_data_t *sdl = (gfx_ctx_sdl_data_t*)data;
+
+      if (sdl && sdl->win)
+         SDL_SetWindowTitle(sdl->win, title);
 #else
       SDL_WM_SetCaption(title, NULL);
 #endif
@@ -420,14 +432,36 @@ static void sdl_ctx_show_mouse(void *data, bool state) { SDL_ShowCursor(state); 
 static uint32_t sdl_ctx_get_flags(void *data)
 {
    uint32_t flags = 0;
+   gfx_ctx_sdl_data_t *sdl = (gfx_ctx_sdl_data_t*)data;
 
-   BIT32_SET(flags, GFX_CTX_FLAGS_SHADERS_GLSL);
+   if (sdl)
+      flags |= sdl->flags;
+
+   if (!string_is_equal(video_driver_get_ident(), "gl1"))
+   {
+      if (string_is_equal(video_driver_get_ident(), "glcore"))
+      {
+         BIT32_SET(flags, GFX_CTX_FLAGS_GL_CORE_CONTEXT);
+#if defined(HAVE_SLANG) && defined(HAVE_SPIRV_CROSS)
+         BIT32_SET(flags, GFX_CTX_FLAGS_SHADERS_SLANG);
+#endif
+      }
+#ifdef HAVE_GLSL
+      BIT32_SET(flags, GFX_CTX_FLAGS_SHADERS_GLSL);
+#endif
+   }
 
    return flags;
 }
 
 static bool sdl_ctx_suppress_screensaver(void *data, bool enable) { return false; }
-static void sdl_ctx_set_flags(void *data, uint32_t flags) { }
+static void sdl_ctx_set_flags(void *data, uint32_t flags)
+{
+   gfx_ctx_sdl_data_t *sdl = (gfx_ctx_sdl_data_t*)data;
+
+   if (sdl)
+      sdl->flags |= flags;
+}
 
 static void sdl_ctx_bind_hw_render(void *data, bool enable)
 {

@@ -173,7 +173,7 @@ static const gfx_ctx_driver_t *gfx_ctx_gl_drivers[] = {
    &gfx_ctx_cocoagl,
 #endif
 #endif
-#if (defined(HAVE_SDL) || defined(HAVE_SDL2)) && (defined(HAVE_OPENGL) || defined(HAVE_OPENGL1) || defined(HAVE_OPENGL_CORE)) && !defined(HAVE_COCOA)
+#if (defined(HAVE_SDL) || defined(HAVE_SDL2)) && (defined(HAVE_OPENGL) || defined(HAVE_OPENGL1) || defined(HAVE_OPENGL_CORE))
    &gfx_ctx_sdl_gl,
 #endif
 #ifdef HAVE_OSMESA
@@ -188,6 +188,64 @@ static const gfx_ctx_driver_t *gfx_ctx_gl_drivers[] = {
    &gfx_ctx_null,
    NULL
 };
+
+static bool video_context_driver_skip_fallback(
+      const gfx_ctx_driver_t *ctx,
+      const char *ident)
+{
+#if defined(HAVE_COCOA) || defined(HAVE_COCOATOUCH) || defined(HAVE_COCOA_METAL)
+   if (string_is_equal(ctx->ident, "gl_sdl"))
+   {
+      video_driver_state_t *video_st = video_state_get_ptr();
+
+      if (string_is_empty(ident)
+            && string_is_equal(video_st->window_owner_driver_id, "sdl2"))
+         return false;
+
+      return !string_is_equal_noncase(ident, ctx->ident);
+   }
+#endif
+
+   return false;
+}
+
+#if defined(HAVE_COCOA) || defined(HAVE_COCOATOUCH) || defined(HAVE_COCOA_METAL)
+static const gfx_ctx_driver_t *video_context_driver_init_window_owner(
+      uint32_t runloop_flags,
+      settings_t *settings,
+      void *data,
+      const char *ident,
+      enum gfx_ctx_api api,
+      unsigned major,
+      unsigned minor,
+      bool hw_render_ctx,
+      void **ctx_data)
+{
+   unsigned i;
+   video_driver_state_t *video_st = video_state_get_ptr();
+
+   if (!string_is_empty(ident)
+         || !string_is_equal(video_st->window_owner_driver_id, "sdl2"))
+      return NULL;
+
+   for (i = 0; gfx_ctx_gl_drivers[i]; i++)
+   {
+      const gfx_ctx_driver_t *ctx = gfx_ctx_gl_drivers[i];
+
+      if (!string_is_equal(ctx->ident, "gl_sdl"))
+         continue;
+
+      return video_context_driver_init(
+            (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
+            settings,
+            data,
+            ctx, ident,
+            api, major, minor, hw_render_ctx, ctx_data);
+   }
+
+   return NULL;
+}
+#endif
 
 /* Beware when changing this - it must match with enum aspect_ratio order */
 struct aspect_ratio_elem aspectratio_lut[ASPECT_RATIO_END] = {
@@ -3653,6 +3711,12 @@ const gfx_ctx_driver_t *video_context_driver_init_first(void *data,
    uint32_t runloop_flags         = runloop_get_flags();
    settings_t *settings           = config_get_ptr();
    video_driver_state_t *video_st = &video_driver_st;
+#if defined(HAVE_COCOA) || defined(HAVE_COCOATOUCH) || defined(HAVE_COCOA_METAL)
+   bool tried_window_owner_ctx     = false;
+   bool prefer_window_owner_ctx    =
+      string_is_empty(ident)
+      && string_is_equal(video_st->window_owner_driver_id, "sdl2");
+#endif
 
    for (j = 0; gfx_ctx_gl_drivers[j]; j++)
    {
@@ -3678,15 +3742,45 @@ const gfx_ctx_driver_t *video_context_driver_init_first(void *data,
       }
    }
 
+#if defined(HAVE_COCOA) || defined(HAVE_COCOATOUCH) || defined(HAVE_COCOA_METAL)
+   if (prefer_window_owner_ctx)
+   {
+      const gfx_ctx_driver_t *ctx = video_context_driver_init_window_owner(
+            runloop_flags,
+            settings,
+            data,
+            ident,
+            api, major, minor,
+            hw_render_ctx,
+            ctx_data);
+
+      tried_window_owner_ctx = true;
+      if (ctx)
+      {
+         video_st->context_data = *ctx_data;
+         return ctx;
+      }
+   }
+#endif
+
    for (i = 0; gfx_ctx_gl_drivers[i]; i++)
    {
       const gfx_ctx_driver_t *ctx =
-         video_context_driver_init(
-               (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
-               settings,
-               data,
-               gfx_ctx_gl_drivers[i], ident,
-               api, major, minor, hw_render_ctx, ctx_data);
+         gfx_ctx_gl_drivers[i];
+
+      if (tried_window_owner_ctx
+            && string_is_equal(ctx->ident, "gl_sdl"))
+         continue;
+
+      if (video_context_driver_skip_fallback(ctx, ident))
+         continue;
+
+      ctx = video_context_driver_init(
+            (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
+            settings,
+            data,
+            ctx, ident,
+            api, major, minor, hw_render_ctx, ctx_data);
 
       if (ctx)
       {
@@ -3761,6 +3855,13 @@ bool video_context_driver_get_flags(gfx_ctx_flags_t *flags)
 {
    video_driver_state_t *video_st  = &video_driver_st;
    bool have_flags                 = false;
+   uint32_t deferred_flags         = 0;
+
+   if (video_st->flags & VIDEO_FLAG_DEFERRED_VIDEO_CTX_DRIVER_SET_FLAGS)
+   {
+      deferred_flags = video_st->deferred_flag_data.flags;
+      video_st->flags &= ~VIDEO_FLAG_DEFERRED_VIDEO_CTX_DRIVER_SET_FLAGS;
+   }
 
    /* Check the context driver (GL/Vulkan path). */
    {
@@ -3768,16 +3869,13 @@ bool video_context_driver_get_flags(gfx_ctx_flags_t *flags)
       void *ctx_data              = (void*)video_st->context_data;
       if (ctx->get_flags)
       {
-         if (video_st->flags & VIDEO_FLAG_DEFERRED_VIDEO_CTX_DRIVER_SET_FLAGS)
-         {
-            flags->flags     = video_st->deferred_flag_data.flags;
-            video_st->flags &= ~VIDEO_FLAG_DEFERRED_VIDEO_CTX_DRIVER_SET_FLAGS;
-         }
-         else
-            flags->flags     = ctx->get_flags(ctx_data);
+         flags->flags     = ctx->get_flags(ctx_data);
          have_flags = true;
       }
    }
+
+   flags->flags |= deferred_flags;
+   have_flags    = have_flags || deferred_flags;
 
    /* Merge in flags from the video driver's poke interface.
     * D3D and Metal drivers provide all flags here (no context
@@ -5693,7 +5791,6 @@ void video_frame_delay(video_driver_state_t *video_st,
    if (video_frame_delay_effective > 0 && !skip_delay)
       retro_sleep(video_frame_delay_effective);
 }
-
 void video_driver_scanline_init(void)
 {
    video_driver_state_t *video_st     = video_state_get_ptr();
