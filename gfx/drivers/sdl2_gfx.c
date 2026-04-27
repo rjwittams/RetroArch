@@ -684,7 +684,7 @@ static bool sdl2_gfx_frame(void *data, const void *frame, unsigned width,
    video_driver_get_window_title(title, sizeof(title));
 
    if (title[0])
-      SDL_SetWindowTitle((SDL_Window*)video_driver_display_userdata_get(), title);
+      SDL_SetWindowTitle(vid->window, title);
 
    return true;
 }
@@ -822,6 +822,9 @@ static void sdl2_poke_set_texture_frame(void *data,
    if (frame)
    {
       sdl2_video_t *vid = (sdl2_video_t*)data;
+
+      if (!vid)
+         return;
 
       sdl_refresh_input_size(vid, true, rgb32, width, height,
             width * (rgb32 ? 4 : 2));

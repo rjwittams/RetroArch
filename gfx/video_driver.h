@@ -886,6 +886,7 @@ typedef struct
    char gpu_api_version_string[128];
    char title_buf[64];
    char cached_driver_id[32];
+   char window_owner_driver_id[32];
 
    int16_t scanline[SCANLINE_LAST];
 

@@ -2915,9 +2915,22 @@ void video_driver_restore_cached(void *settings_data)
             settings->arrays.video_driver, video_st->cached_driver_id);
 
       video_st->cached_driver_id[0] = 0;
+      video_st->window_owner_driver_id[0] = 0;
       RARCH_LOG("[Video] Restored video driver to \"%s\".\n",
             settings->arrays.video_driver);
    }
+}
+
+static void video_driver_cache_current_driver(
+      video_driver_state_t *video_st,
+      const char *video_driver)
+{
+   strlcpy(video_st->cached_driver_id,
+         video_driver,
+         sizeof(video_st->cached_driver_id));
+   strlcpy(video_st->window_owner_driver_id,
+         video_driver,
+         sizeof(video_st->window_owner_driver_id));
 }
 
 bool video_driver_find_driver(
@@ -2956,9 +2969,8 @@ bool video_driver_find_driver(
                if (!string_is_equal(settings->arrays.video_driver,
                         rdr_context_name))
                {
-                  strlcpy(video_st->cached_driver_id,
-                        settings->arrays.video_driver,
-                        sizeof(video_st->cached_driver_id));
+                  video_driver_cache_current_driver(video_st,
+                        settings->arrays.video_driver);
                   configuration_set_string(settings,
                         settings->arrays.video_driver,
                         rdr_context_name);
@@ -2981,9 +2993,8 @@ bool video_driver_find_driver(
                if (     memcmp(settings->arrays.video_driver, "gl", 3) != 0
                      && memcmp(settings->arrays.video_driver, "glcore", 7) != 0)
                {
-                  strlcpy(video_st->cached_driver_id,
-                        settings->arrays.video_driver,
-                        sizeof(video_st->cached_driver_id));
+                  video_driver_cache_current_driver(video_st,
+                        settings->arrays.video_driver);
                   configuration_set_string(settings,
                         settings->arrays.video_driver,
                         "glcore");
@@ -2995,9 +3006,8 @@ bool video_driver_find_driver(
 #else
                if (memcmp(settings->arrays.video_driver, "gl", 3) != 0)
                {
-                  strlcpy(video_st->cached_driver_id,
-                        settings->arrays.video_driver,
-                        sizeof(video_st->cached_driver_id));
+                  video_driver_cache_current_driver(video_st,
+                        settings->arrays.video_driver);
                   configuration_set_string(settings,
                         settings->arrays.video_driver,
                         "gl");
