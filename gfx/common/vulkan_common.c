@@ -991,20 +991,25 @@ static VkInstance vulkan_context_create_instance_wrapper(void *opaque, const VkI
    gfx_ctx_vulkan_data_t *vk        = (gfx_ctx_vulkan_data_t *)opaque;
    VkInstanceCreateInfo info        = *create_info;
    VkInstance instance              = VK_NULL_HANDLE;
-   const char **instance_extensions = (const char**)malloc((info.enabledExtensionCount + 3
+   uint32_t required_extension_capacity = 3 + vk->context_extension_count;
+#ifdef VULKAN_DEBUG
+   required_extension_capacity++;
+#endif
+   const char **instance_extensions = (const char**)malloc((info.enabledExtensionCount
+                                                          + required_extension_capacity
                                                           + ARRAY_SIZE(vulkan_optional_device_extensions)) * sizeof(const char *));
    const char **instance_layers     = (const char**)malloc((info.enabledLayerCount     + 1)                * sizeof(const char *));
 
-   const char *required_extensions[3];
+   const char **required_extensions = (const char**)malloc(required_extension_capacity * sizeof(const char *));
    uint32_t required_extension_count = 0;
 
-   /* Both mallocs must have succeeded before the memcpy / field
+   /* All mallocs must have succeeded before the memcpy / field
     * assignments below dereference the buffers.  The 'end' label
-    * free()s both pointers; free(NULL) is a no-op, so if only one
-    * of the two succeeded it still gets reclaimed.  'instance' was
+    * free()s all pointers; free(NULL) is a no-op, so if only some
+    * of them succeeded they still get reclaimed.  'instance' was
     * pre-initialised to VK_NULL_HANDLE at the top of the function,
     * which is the correct error-return value for this API. */
-   if (!instance_extensions || !instance_layers)
+   if (!instance_extensions || !instance_layers || !required_extensions)
    {
       RARCH_ERR("[Vulkan] Out of memory allocating instance extension / layer arrays.\n");
       goto end;
@@ -1047,6 +1052,24 @@ static VkInstance vulkan_context_create_instance_wrapper(void *opaque, const VkI
       case VULKAN_WSI_NONE:
       default:
          break;
+   }
+
+   for (i = 0; i < vk->context_extension_count; i++)
+   {
+      uint32_t j;
+      bool duplicate = false;
+
+      for (j = 0; j < required_extension_count; j++)
+      {
+         if (string_is_equal(vk->context_extensions[i], required_extensions[j]))
+         {
+            duplicate = true;
+            break;
+         }
+      }
+
+      if (!duplicate)
+         required_extensions[required_extension_count++] = vk->context_extensions[i];
    }
 
 #ifdef VULKAN_DEBUG
@@ -1120,6 +1143,7 @@ static VkInstance vulkan_context_create_instance_wrapper(void *opaque, const VkI
 end:
    free((void*)instance_extensions);
    free((void*)instance_layers);
+   free((void*)required_extensions);
    return instance;
 }
 
@@ -1706,6 +1730,37 @@ bool vulkan_surface_create(gfx_ctx_vulkan_data_t *vk,
 
    vulkan_acquire_next_image(vk);
    return true;
+}
+
+bool vulkan_surface_create_external(gfx_ctx_vulkan_data_t *vk,
+      VkSurfaceKHR surface,
+      unsigned width, unsigned height,
+      int8_t swap_interval)
+{
+   if (surface == VK_NULL_HANDLE)
+      return false;
+
+   vk->vk_surface = surface;
+
+   /* Must create device after surface since we need to be able to query queues to use for presentation. */
+   if (!vulkan_context_init_device(vk))
+      goto error;
+
+   if (!vulkan_create_swapchain(
+            vk, width, height, swap_interval))
+      goto error;
+
+   vulkan_acquire_next_image(vk);
+   return true;
+
+error:
+   if (vk->vk_surface != VK_NULL_HANDLE)
+   {
+      vkDestroySurfaceKHR(vk->context.instance, vk->vk_surface, NULL);
+      vk->vk_surface = VK_NULL_HANDLE;
+   }
+
+   return false;
 }
 
 uint32_t vulkan_find_memory_type(
@@ -2643,8 +2698,17 @@ bool vulkan_context_init(gfx_ctx_vulkan_data_t *vk,
       /* Try Vulkan loader first (enables validation layers if installed).
        * Falls back to MoltenVK directly if loader not available. */
       vulkan_library = dylib_load("libvulkan.dylib");
-      if (!vulkan_library && __builtin_available(macOS 10.15, iOS 13, tvOS 12, *))
-         vulkan_library = dylib_load("MoltenVK");
+      if (!vulkan_library)
+      {
+         if (__builtin_available(macOS 10.15, iOS 13, tvOS 12, *))
+         {
+            vulkan_library = dylib_load("@rpath/MoltenVK.framework/MoltenVK");
+            if (!vulkan_library)
+               vulkan_library = dylib_load("MoltenVK.framework/MoltenVK");
+            if (!vulkan_library)
+               vulkan_library = dylib_load("MoltenVK");
+         }
+      }
       if (!vulkan_library)
          vulkan_library = dylib_load("MoltenVK-v1.2.7.framework");
 #else

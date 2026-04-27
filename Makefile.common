@@ -1682,6 +1682,9 @@ ifeq ($(HAVE_SDL2), 1)
    HAVE_SDL_COMMON = 1
    OBJ += gfx/drivers/sdl2_gfx.o \
 	  gfx/common/sdl2_common.o
+   ifeq ($(HAVE_VULKAN), 1)
+      OBJ += gfx/drivers_context/sdl_vk_ctx.o
+   endif
    DEF_FLAGS += $(SDL2_CFLAGS)
    LIBS += $(SDL2_LIBS)
 else ifeq ($(HAVE_SDL), 1)
@@ -1748,7 +1751,7 @@ ifeq ($(HAVE_VULKAN), 1)
    INCLUDE_DIRS += -Igfx/include
 
    # On macOS, the Vulkan loader at gfx/common/vulkan_common.c dlopens
-   # "MoltenVK" by bare name. Embed rpath entries pointing at the Frameworks
+   # MoltenVK through @rpath. Embed rpath entries pointing at the Frameworks
    # dir inside an .app bundle, so that `make bundle` (which copies
    # pkg/apple/Frameworks/MoltenVK.xcframework/macos-arm64_x86_64/MoltenVK.framework
    # into Contents/Frameworks) produces a self-contained bundle with no

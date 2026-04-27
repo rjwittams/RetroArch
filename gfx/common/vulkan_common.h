@@ -254,6 +254,8 @@ typedef struct gfx_ctx_vulkan_data
    VkSurfaceKHR vk_surface;      /* ptr alignment */
    VkSwapchainKHR swapchain;     /* ptr alignment */
    struct vulkan_emulated_mailbox mailbox;
+   const char **context_extensions;
+   uint32_t context_extension_count;
    uint8_t flags;
    enum vulkan_wsi_type wsi_type;
    bool fse_supported;
@@ -335,6 +337,11 @@ void vulkan_context_destroy(gfx_ctx_vulkan_data_t *vk,
 bool vulkan_surface_create(gfx_ctx_vulkan_data_t *vk,
       enum vulkan_wsi_type type,
       void *display, void *surface,
+      unsigned width, unsigned height,
+      int8_t swap_interval);
+
+bool vulkan_surface_create_external(gfx_ctx_vulkan_data_t *vk,
+      VkSurfaceKHR surface,
       unsigned width, unsigned height,
       int8_t swap_interval);
 

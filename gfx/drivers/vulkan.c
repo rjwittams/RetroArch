@@ -2974,9 +2974,66 @@ static const gfx_ctx_driver_t *gfx_ctx_vk_drivers[] = {
 #if defined(HAVE_VULKAN_DISPLAY)
    &gfx_ctx_khr_display,
 #endif
+#if defined(HAVE_SDL2)
+   &gfx_ctx_sdl_vk,
+#endif
    &gfx_ctx_null,
    NULL
 };
+
+static bool vk_context_driver_skip_fallback(
+      const gfx_ctx_driver_t *ctx,
+      const char *ident)
+{
+   if (string_is_equal(ctx->ident, "sdl_vk"))
+   {
+      video_driver_state_t *video_st = video_state_get_ptr();
+
+      if (string_is_empty(ident)
+            && string_is_equal(video_st->window_owner_driver_id, "sdl2"))
+         return false;
+
+      return !string_is_equal_noncase(ident, ctx->ident);
+   }
+
+   return false;
+}
+
+static const gfx_ctx_driver_t *vk_context_driver_init_window_owner(
+      uint32_t runloop_flags,
+      settings_t *settings,
+      void *data,
+      const char *ident,
+      enum gfx_ctx_api api,
+      unsigned major,
+      unsigned minor,
+      bool hw_render_ctx,
+      void **ctx_data)
+{
+   unsigned i;
+   video_driver_state_t *video_st = video_state_get_ptr();
+
+   if (!string_is_empty(ident)
+         || !string_is_equal(video_st->window_owner_driver_id, "sdl2"))
+      return NULL;
+
+   for (i = 0; gfx_ctx_vk_drivers[i]; i++)
+   {
+      const gfx_ctx_driver_t *ctx = gfx_ctx_vk_drivers[i];
+
+      if (!string_is_equal(ctx->ident, "sdl_vk"))
+         continue;
+
+      return video_context_driver_init(
+            (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
+            settings,
+            data,
+            ctx, ident,
+            api, major, minor, hw_render_ctx, ctx_data);
+   }
+
+   return NULL;
+}
 
 static const gfx_ctx_driver_t *vk_context_driver_init_first(
       uint32_t runloop_flags,
@@ -2988,6 +3045,10 @@ static const gfx_ctx_driver_t *vk_context_driver_init_first(
    unsigned j;
    int i = -1;
    video_driver_state_t *video_st = video_state_get_ptr();
+   bool tried_window_owner_ctx     = false;
+   bool prefer_window_owner_ctx    =
+      string_is_empty(ident)
+      && string_is_equal(video_st->window_owner_driver_id, "sdl2");
 
    for (j = 0; gfx_ctx_vk_drivers[j]; j++)
    {
@@ -3013,15 +3074,43 @@ static const gfx_ctx_driver_t *vk_context_driver_init_first(
       }
    }
 
+   if (prefer_window_owner_ctx)
+   {
+      const gfx_ctx_driver_t *ctx = vk_context_driver_init_window_owner(
+            runloop_flags,
+            settings,
+            data,
+            ident,
+            api, major, minor,
+            hw_render_ctx,
+            ctx_data);
+
+      tried_window_owner_ctx = true;
+      if (ctx)
+      {
+         video_st->context_data = *ctx_data;
+         return ctx;
+      }
+   }
+
    for (i = 0; gfx_ctx_vk_drivers[i]; i++)
    {
       const gfx_ctx_driver_t *ctx =
-         video_context_driver_init(
-               (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
-               settings,
-               data,
-               gfx_ctx_vk_drivers[i], ident,
-               api, major, minor, hw_render_ctx, ctx_data);
+         gfx_ctx_vk_drivers[i];
+
+      if (tried_window_owner_ctx
+            && string_is_equal(ctx->ident, "sdl_vk"))
+         continue;
+
+      if (vk_context_driver_skip_fallback(ctx, ident))
+         continue;
+
+      ctx = video_context_driver_init(
+            (runloop_flags & RUNLOOP_FLAG_CORE_SET_SHARED_CONTEXT) ? true : false,
+            settings,
+            data,
+            ctx, ident,
+            api, major, minor, hw_render_ctx, ctx_data);
 
       if (ctx)
       {
