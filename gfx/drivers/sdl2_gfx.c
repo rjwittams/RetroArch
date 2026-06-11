@@ -493,7 +493,9 @@ static void check_window(sdl2_video_t *vid)
             break;
 
          case SDL_WINDOWEVENT:
-            if (event.window.event == SDL_WINDOWEVENT_RESIZED)
+            if (event.window.event == SDL_WINDOWEVENT_CLOSE)
+               vid->flags |= SDL2_FLAG_QUITTING;
+            else if (event.window.event == SDL_WINDOWEVENT_RESIZED)
                vid->flags |= SDL2_FLAG_SHOULD_RESIZE;
             break;
          default:

@@ -358,7 +358,9 @@ static void sdl_ctx_check_window(void *data, bool *quit,
             break;
 #ifdef HAVE_SDL2
          case SDL_WINDOWEVENT:
-            if (event.window.event == SDL_WINDOWEVENT_RESIZED)
+            if (event.window.event == SDL_WINDOWEVENT_CLOSE)
+               *quit = true;
+            else if (event.window.event == SDL_WINDOWEVENT_RESIZED)
             {
                sdl->resized    = true;
                sdl->new_width  = event.window.data1;

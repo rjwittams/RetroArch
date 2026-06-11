@@ -340,6 +340,9 @@ static void gfx_ctx_sdl_vk_check_window(void *data, bool *quit,
          case SDL_WINDOWEVENT:
             switch (event.window.event)
             {
+               case SDL_WINDOWEVENT_CLOSE:
+                  *quit = true;
+                  break;
                case SDL_WINDOWEVENT_RESIZED:
                case SDL_WINDOWEVENT_SIZE_CHANGED:
                   sdl->resized = true;
