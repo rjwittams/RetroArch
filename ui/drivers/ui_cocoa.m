@@ -60,6 +60,7 @@
 #include "../../menu/menu_cbs.h"
 #include "../../menu/menu_displaylist.h"
 #include "../../retroarch.h"
+#include "../../runloop.h"
 #include "../../tasks/task_content.h"
 #include "../../tasks/tasks_internal.h"
 #include "../../verbosity.h"
@@ -87,6 +88,7 @@ typedef struct ui_application_cocoa
 /* TODO/FIXME - static global variables */
 static int waiting_argc;
 static char **waiting_argv;
+static bool cocoa_terminate_requested;
 
 #if defined(HAVE_COCOA_METAL) || defined(HAVE_COCOATOUCH)
 extern id<ApplePlatform> apple_platform;
@@ -991,16 +993,30 @@ static ui_application_t ui_application_cocoa = {
 {
    apple_input_keyboard_reset();
 }
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)theApplication { return YES; }
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)theApplication
+{
+   return YES;
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
-   NSApplicationTerminateReply reply = NSTerminateNow;
+   uint32_t runloop_flags = runloop_get_flags();
 
-   command_event(CMD_EVENT_QUIT, NULL);
+   if (!(runloop_flags & RUNLOOP_FLAG_IS_INITED))
+      return NSTerminateNow;
 
-   rarch_stop_draw_observer();
+   if (!cocoa_terminate_requested)
+   {
+      cocoa_terminate_requested = true;
 
-   return reply;
+      if (!command_event(CMD_EVENT_QUIT, NULL))
+         return NSTerminateNow;
+   }
+
+   rarch_start_draw_observer();
+   CFRunLoopWakeUp(CFRunLoopGetMain());
+
+   return NSTerminateCancel;
 }
 
 - (void)application:(NSApplication *)sender openFiles:(NSArray *)filenames
