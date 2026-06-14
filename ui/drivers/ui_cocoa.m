@@ -688,7 +688,7 @@ static ui_application_t ui_application_cocoa = {
 
 - (void)runRetroArch
 {
-   unsigned i;
+   int i;
 
    for (i = 0; i < waiting_argc; i++)
    {
